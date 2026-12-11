@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Life countdown calendar</title>
+<meta name="claude:search" content="A 3D countdown life calendar built with three.js where every cube is one day of a lifetime. Set a birth date and adjust the life expectancy range to see days lived, days remaining and a live countdown. Orbit the grid, hover any day for its date, and export the view as PNG or the scene as three.js JSON. Similar to a memento mori or 'your life in weeks' poster, measured in days.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Instrument+Serif&display=swap" rel="stylesheet">
+<style>
+/* VOICE: quiet, reflective, exact — a memento mori, not a gadget
+   IDEA: a candle-lit wall of tally marks; each wax block is a day still to burn
+   PICTURE: one 3D field of day-cubes; lived days sink to ash, remaining stand tall, today glows
+   COLOUR and TYPE: soot ground, wax white, one ember accent; Instrument Serif numbers, Instrument Sans text
+   LAYOUT: count + title on top, the 3D field as hero, controls and exports beneath */
+:root{color-scheme:light dark;--bg:light-dark(#efebe4,#121214);--ink:light-dark(#1b1a19,#ece6da);--mut:light-dark(#6b665e,#9a948a);--line:light-dark(#d6d0c5,#2a2a2e);--panel:light-dark(#f8f5f0,#19191c);--ember:#e5552e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+h1,h2{font-weight:600;margin:0}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:flex-end;justify-content:space-between;padding-bottom:12px}
+.top h1{font-size:clamp(22px,3vw,30px);line-height:1.1}
+.top p{margin:4px 0 0;color:var(--mut);max-width:52ch}
+.counts{display:flex;flex-direction:column;gap:14px;align-items:flex-end}
+.count{text-align:right}
+@media(max-width:600px){.counts{align-items:flex-start}.count{text-align:left}}
+.count b{display:block;font:400 clamp(48px,9vw,96px)/0.95 "Instrument Serif",serif;letter-spacing:-0.01em;font-variant-numeric:tabular-nums}
+.count span{color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.count em{font-style:normal;color:var(--ember)}
+</style>
+<header class="band top">
+  <div>
+    <h1>Life countdown calendar</h1>
+    <p>Every cube is one day. Ash for days lived, wax for days left, the ember is today. Left-drag to move (switch to Rotate in the top-left corner), right-drag for the other, scroll to zoom, hover a day to see its date. Click today or any lived day to write a diary entry.</p>
+  </div>
+  <div class="counts">
+    <div class="count" aria-live="polite">
+      <b id="daysLeft">—</b>
+      <span>days left · <em id="tick">—</em></span>
+    </div>
+    <div class="count">
+      <b id="weeksLeft">—</b>
+      <span>weeks left</span>
+    </div>
+  </div>
+</header>
+
+<style>
+.stage{position:relative;height:clamp(420px,66vh,760px);margin:0 max(4vw,16px)}
+.fig{position:relative;height:100%;border-radius:14px;overflow:hidden;background:#0d0d0f;border:1px solid var(--line)}
+.stage:fullscreen{height:100vh;width:100vw;margin:0;background:#0d0d0f}
+.stage.max{position:fixed;inset:0;height:auto;margin:0;z-index:8}
+.stage:fullscreen .fig,.stage.max .fig{border:0;border-radius:0}
+.side{position:absolute;top:0;right:0;bottom:0;width:min(320px,88%);display:flex;flex-direction:column;background:#17171a;color:#ece6da;border-left:1px solid #2e2e33;z-index:4;transform:translateX(100%);visibility:hidden;transition:transform .28s ease,visibility 0s .28s;box-shadow:-18px 0 40px rgba(0,0,0,.45)}
+.side.open{transform:none;visibility:visible;transition:transform .28s ease}
+.side header{padding:12px 12px 8px}
+.side h2{font-size:15px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.side h2 span{font-weight:400;color:#9a948a;font-size:13px;margin-right:auto}
+.side .x{min-width:40px;min-height:40px;border:1px solid #3a3a40;border-radius:8px;background:none;color:#ece6da;cursor:pointer}
+.side{--mut:#9a948a;--line:#2e2e33;--bg:#111113;--ink:#ece6da}
+.tabs{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:3;display:flex;flex-direction:column;gap:6px}
+.tabs.hide{display:none}
+.dtab{writing-mode:vertical-rl;min-width:40px;padding:14px 0;border:1px solid #3a3a40;border-right:0;border-radius:10px 0 0 10px;background:rgba(25,25,28,.9);color:#ece6da;font-size:14px;cursor:pointer}
+.dtab:hover{border-color:#e5552e;color:#fff}
+.dtab b{color:#6fb3a8;font-weight:600}
+.gtab{writing-mode:horizontal-tb;padding:0;min-height:44px;display:grid;place-items:center}
+.side .x{display:inline-grid;place-items:center}
+.sbox{max-height:0;overflow:hidden;padding:0 3px;margin:0 -3px;transition:max-height .22s ease}
+.side .sbox input{margin:8px 0 4px}
+.sbox.on{max-height:72px}
+.x[aria-expanded=true]{border-color:#e5552e;color:#fff}
+.gbody{padding:4px 12px 12px}
+.wchk{color:#ece6da;font-size:14px;margin:0 0 6px}
+.dwarn{margin:0 12px 8px;padding:8px 10px;border-radius:8px;background:#3a1f17;color:#f3c3b4;font-size:13px}
+.fig.locked .pad,.fig.locked .mode,.fig.locked .tabs,.fig.locked .side{opacity:.35}
+.lang{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}.lang label{margin:0;font-size:13px;color:#9a948a}
+.lang select{min-height:40px;font-size:16px;padding:4px 8px;border-radius:8px;border:1px solid #3a3a40;background:#111113;color:#ece6da}
+.side input{width:100%;min-height:40px;font-size:16px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);margin-top:8px}
+.dlist{list-style:none;margin:0;padding:0 8px 8px;overflow-y:auto;flex:1;min-height:120px}
+.dlist li button{display:block;width:100%;text-align:left;border:0;border-radius:8px;background:none;padding:10px 8px;cursor:pointer;border-bottom:1px solid var(--line)}
+.dlist li button:hover,.dlist li button:focus-visible{background:var(--bg)}
+.dlist b{display:block;font-size:14px}
+.dlist small{color:var(--mut);font-size:13px}
+.dlist p{margin:4px 0 0;font-size:14px;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap}
+.empty{color:var(--mut);font-size:14px;padding:12px 8px}
+.editor{position:absolute;inset:0;display:none;z-index:6;cursor:default}
+.editor.on{display:block}
+.elink{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.ebox{position:absolute;left:0;top:0;background:#1a1a1d;color:#ece6da;border:1px solid #3a3a40;border-radius:14px;padding:14px;width:min(340px,calc(100% - 24px));display:flex;flex-direction:column;gap:10px;box-shadow:0 18px 50px rgba(0,0,0,.55);margin:0}
+.ebox h3{margin:0;font:400 26px/1.1 "Instrument Serif",serif}
+.ebox small{color:#9a948a}
+.ebox textarea{width:100%;min-height:140px;max-height:40vh;resize:vertical;font:16px/1.5 "Instrument Sans",sans-serif;color:#ece6da;background:#111113;border:1px solid #333;border-radius:8px;padding:10px}
+.ebtns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.ebtns button{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #3a3a40;background:#222225;color:#ece6da;cursor:pointer}
+.ebtns .save{background:#e5552e;border-color:#e5552e;color:#fff}
+.ebtns .del{margin-right:auto;color:#e88d7a}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.tip{position:absolute;pointer-events:none;background:rgba(18,18,20,.92);color:#ece6da;border:1px solid #333;border-radius:8px;padding:6px 10px;font-size:13px;line-height:1.35;white-space:nowrap;transform:translate(12px,12px);display:none}
+.tip b{color:#fff}
+.legend{position:absolute;right:12px;bottom:10px;display:flex;justify-content:flex-end;gap:14px;user-select:none;-webkit-user-select:none;font-size:13px;color:#b8b1a5;flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.load{position:absolute;inset:0;display:grid;place-items:center;color:#9a948a;font-size:14px}
+.pad{position:absolute;left:12px;bottom:12px;display:flex;gap:6px;user-select:none;-webkit-user-select:none}
+body.lock{overflow:hidden}
+.pad button{min-height:40px;padding:0 14px;border:1px solid #3a3a40;background:rgba(25,25,28,.85);color:#ece6da;border-radius:8px;font-size:14px;cursor:pointer;white-space:nowrap}
+.pad button:hover{border-color:#e5552e;color:#fff}
+.mode{position:absolute;left:12px;top:10px;display:flex;border:1px solid #3a3a40;border-radius:10px;overflow:hidden;background:rgba(25,25,28,.85)}
+.mode button{min-height:40px;padding:0 14px;border:0;background:none;color:#b8b1a5;font-size:14px;cursor:pointer}
+.mode button[aria-pressed=true]{background:#e5552e;color:#fff}
+@media(max-width:600px){.mode button,.pad button{min-height:44px}}
+</style>
+<div class="stage" id="stage">
+<div class="fig" id="fig">
+  <div class="load" id="load">Loading three.js…</div>
+  <div class="tip" id="tip"></div>
+  <div class="mode" role="group" aria-label="Left mouse drag does">
+    <button id="mMove" aria-pressed="true" title="Left-drag moves the camera">Move</button>
+    <button id="mRot" aria-pressed="false" title="Left-drag rotates the camera">Rotate</button>
+  </div>
+  <div class="pad">
+    <button id="todayBtn" title="Zoom to today">◉ Today</button>
+    <button class="rs" id="resetCam" title="Reset view">⟲ Reset view</button>
+    <button id="fsBtn" title="Full screen">⛶ Full screen</button>
+  </div>
+  <div class="legend"><span><i style="background:#3b3a3f"></i>lived</span><span><i style="background:#efe3c8"></i>remaining</span><span><i style="background:#e5552e"></i>today</span><span><i style="background:#6fb3a8"></i>diary</span></div>
+<div class="tabs" id="tabs">
+  <button class="dtab gtab" id="gTab" aria-expanded="false" aria-controls="gSide" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+  <button class="dtab" id="dTab" aria-expanded="false" aria-controls="dSide">Diary · <b id="dTabN">0</b></button>
+</div>
+<aside class="side" id="gSide" aria-label="Settings">
+  <header><h2>Settings <span></span><button class="x" id="gClose" aria-label="Close settings">✕</button></h2></header>
+  <div class="gbody">
+    <label class="chk wchk"><input type="checkbox" id="wallOn" checked> Show the life timer on the 3D back wall</label>
+    <div class="lang"><label for="dLang">Date language</label><select id="dLang"><option value="auto">Auto (browser)</option><option value="en">English</option><option value="zh">中文</option></select></div>
+  </div>
+</aside>
+<aside class="side" id="dSide" aria-label="Diary">
+  <header>
+    <h2>Diary <span id="dCount">0 entries</span><button class="x" id="sBtn" aria-expanded="false" aria-controls="sBox" aria-label="Search entries" title="Search"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></button><button class="x" id="dClose" aria-label="Fold diary list">✕</button></h2>
+    <div class="sbox" id="sBox"><input type="search" id="dSearch" placeholder="Search entries" aria-label="Search diary entries" tabindex="-1"></div>
+  </header>
+  <p class="dwarn" id="dWarn" hidden>This browser is blocking storage, so entries will be lost when the page reloads. Use Export → Calendar data to keep a copy.</p>
+  <ul class="dlist" id="dList"></ul>
+</aside>
+<div class="editor" id="editor" role="dialog" aria-modal="true" aria-labelledby="eDate">
+  <svg class="elink" id="eLink" aria-hidden="true"></svg>
+  <form class="ebox" id="eForm">
+    <div><h3 id="eDate">—</h3><small id="eMeta"></small></div>
+    <textarea id="eText" placeholder="What happened today? What do you want to remember?" aria-label="Diary entry"></textarea>
+    <div class="ebtns">
+      <button type="button" class="del" id="eDel">Delete</button>
+      <button type="button" id="eCancel">Cancel</button>
+      <button type="submit" class="save">Save</button>
+    </div>
+    <small>Camera is locked until you save or cancel · Ctrl/⌘+Enter saves</small>
+  </form>
+</div>
+</div>
+</div>
+
+<style>
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h2{font-size:15px;margin-bottom:10px}
+label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
+input[type=date],input[type=number]{width:100%;min-height:44px;font-size:16px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg)}
+input[type=range]{width:100%;accent-color:var(--ember);min-height:32px}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.row output{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px;color:var(--ink);margin:6px 0 0}
+.chk input{width:20px;height:20px;accent-color:var(--ember)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin:0}
+.stats dt{font-size:13px;color:var(--mut)}.stats dd{margin:0;font:400 26px/1.1 "Instrument Serif",serif;font-variant-numeric:tabular-nums}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:14px}.bar i{display:block;height:100%;background:var(--ember)}
+.btns{display:grid;gap:8px}
+.btns button{min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer;text-align:left;padding:8px 12px}
+.btns button:hover{border-color:var(--ember)}
+.btns small{display:block;color:var(--mut);font-size:13px}
+.note{font-size:13px;color:var(--mut);margin:8px 0 0}
+</style>
+<section class="band ctl">
+  <div class="card">
+    <h2>Your life range</h2>
+    <label for="birth">Birth date</label>
+    <input type="date" id="birth" value="1995-06-15">
+    <p class="note">Sample date — set your own.</p>
+    <div class="row"><label for="life">Life expectancy</label><output id="lifeOut">80 years</output></div>
+    <input type="range" id="life" min="20" max="120" step="1" value="80">
+    <label for="remain">Or set remaining days directly</label>
+    <input type="number" id="remain" min="0" step="1">
+  </div>
+  <div class="card">
+    <h2>Range shown</h2>
+    <div class="row"><label for="win">Show the next</label><output id="winOut">all remaining</output></div>
+    <input type="range" id="win" min="0" max="100" step="1" value="0">
+    <p class="note">0 shows the whole remaining range; otherwise only the next N years of days ahead.</p>
+    <label class="chk"><input type="checkbox" id="showLived" checked> Show days already lived</label>
+    <div class="row"><label for="cols">Years per row</label><output id="colsOut">5</output></div>
+    <input type="range" id="cols" min="1" max="12" step="1" value="5">
+  </div>
+  <div class="card">
+    <h2>In numbers</h2>
+    <dl class="stats">
+      <div><dt>Days lived</dt><dd id="sLived">—</dd></div>
+      <div><dt>Days left</dt><dd id="sLeft">—</dd></div>
+      <div><dt>Weekends left</dt><dd id="sWknd">—</dd></div>
+      <div><dt>Years left</dt><dd id="sYears">—</dd></div>
+    </dl>
+    <div class="bar"><i id="sBar" style="width:0"></i></div>
+    <p class="note" id="sPct">—</p>
+  </div>
+  <div class="card">
+    <h2>Export</h2>
+    <div class="btns">
+      <button id="exPng">Image (PNG)<small>Current camera view</small></button>
+      <button id="exScene">three.js scene (JSON)<small>Loadable with THREE.ObjectLoader</small></button>
+      <button id="exData">Calendar data (JSON)<small>Settings and every day with its status</small></button>
+    </div>
+    <p class="note" id="exMsg"></p>
+  </div>
+</section>
+
+<style>
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;place-items:center;padding:16px;z-index:9}
+.modal.on{display:grid}
+.mbox{background:var(--panel);border-radius:12px;padding:16px;width:min(720px,100%);max-height:90vh;display:flex;flex-direction:column;gap:10px}
+.mbox img{max-width:100%;max-height:60vh;object-fit:contain;border-radius:8px}
+.mbox textarea{width:100%;height:40vh;font:13px/1.4 ui-monospace,monospace;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+.mbox .row button{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
+</style>
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+  <div class="mbox">
+    <div class="row"><h2 id="mTitle">Export</h2><button id="mClose">Close</button></div>
+    <p class="note" id="mNote"></p>
+    <div id="mBody"></div>
+    <div class="row"><span></span><button id="mCopy">Copy</button></div>
+  </div>
+</div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+{
+const $ = id => document.getElementById(id);
+const DAY = 864e5, fmt = n => n.toLocaleString();
+const fig = $('fig');
+
+// ---- state ----
+const S = { birth: '1995-06-15', life: 80, win: 0, showLived: true, cols: 5, mode: 'move', lang: 'auto', wall: true };
+try { Object.assign(S, JSON.parse(localStorage.getItem('lifecal') || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem('lifecal', JSON.stringify(S)); } catch (e) {} };
+
+// ---- three setup ----
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+fig.prepend(renderer.domElement);
+$('load').remove();
+const scene = new THREE.Scene();
+const bgScene = new THREE.Scene(); // far backdrop, drawn first so it is always behind the blocks
+bgScene.background = new THREE.Color('#0d0d0f');
+renderer.autoClear = false;
+const renderAll = () => {
+  renderer.clear();
+  camera.far = 2e5; camera.updateProjectionMatrix(); renderer.render(bgScene, camera); // far backdrop
+  camera.far = 5000; camera.updateProjectionMatrix(); renderer.clearDepth(); renderer.render(scene, camera);
+};
+const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 5000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.screenSpacePanning = false; // right-drag slides across the ground plane
+controls.maxPolarAngle = Math.PI * 0.495;
+scene.add(new THREE.HemisphereLight('#fff4e0', '#1a1a22', 1.1));
+const sun = new THREE.DirectionalLight('#ffe9c7', 1.6); sun.position.set(-1, 2, 1.2); scene.add(sun);
+const geo = new THREE.BoxGeometry(0.82, 1, 0.82); geo.translate(0, 0.5, 0);
+const mat = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0 });
+let mesh = null, days = [], todayInst = -1, todayM = new THREE.Matrix4();
+const keyOf = t => new Date(t).toISOString().slice(0, 10);
+let D = {}; // diary: { 'YYYY-MM-DD': { text, saved } }
+try { D = JSON.parse(localStorage.getItem('lifecal-diary') || '{}') || {}; } catch (e) {}
+const saveD = () => { try { localStorage.setItem('lifecal-diary', JSON.stringify(D)); return true; } catch (e) { return false; } };
+const byKey = new Map();
+const C = { wax: new THREE.Color('#efe3c8'), late: new THREE.Color('#c98b5a'), ash: new THREE.Color('#3b3a3f'), ember: new THREE.Color('#e5552e'), diary: new THREE.Color('#6fb3a8') };
+let leftDays = 1, livedDays = 0;
+function colorOf(o, col) {
+  if (o.isToday) return col.copy(C.ember);
+  if (o.past) return col.copy(D[o.key] ? C.diary : C.ash);
+  return col.copy(C.wax).lerp(C.late, leftDays ? (o.i - livedDays) / leftDays : 0);
+}
+const heightOf = o => o.isToday ? 2.6 : o.past ? (D[o.key] ? 0.55 : 0.18) : 1;
+function recolor(key) {
+  const j = byKey.get(key); if (!mesh || j === undefined) return;
+  const o = days[j];
+  if (!o.isToday) { mesh.setMatrixAt(j, new THREE.Matrix4().makeScale(1, heightOf(o), 1).setPosition(o.x, 0, o.z)); mesh.instanceMatrix.needsUpdate = true; }
+  mesh.setColorAt(j, colorOf(days[j], new THREE.Color())); mesh.instanceColor.needsUpdate = true;
+}
+
+const utc = s => { const [y, m, d] = s.split('-').map(Number); return { y, m: m - 1, d, t: Date.UTC(y, m - 1, d) }; };
+const todayUTC = () => { const n = new Date(); return Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()); };
+const LOCALES = { auto: undefined, en: 'en-US', zh: 'zh-TW' };
+const loc = () => LOCALES[S.lang] || undefined;
+const dstr = t => new Date(t).toLocaleDateString(loc(), { timeZone: 'UTC', weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+
+function compute() {
+  const b = utc(S.birth), end = Date.UTC(b.y + S.life, b.m, b.d), now = todayUTC();
+  const total = Math.round((end - b.t) / DAY), lived = Math.max(0, Math.min(total, Math.round((now - b.t) / DAY)));
+  return { b, end, now, total, lived, left: total - lived };
+}
+
+function build() {
+  const c = compute();
+  if (mesh) { scene.remove(mesh); mesh.dispose(); }
+  days = [];
+  const winEnd = S.win ? c.lived + Math.round(S.win * 365.2425) : c.total;
+  const GX = 53 + 5, GZ = 7 + 3;
+  for (let k = 0; k < S.life; k++) {
+    const ys = Date.UTC(c.b.y + k, c.b.m, c.b.d), ye = Date.UTC(c.b.y + k + 1, c.b.m, c.b.d);
+    const n = Math.round((ye - ys) / DAY), base = Math.round((ys - c.b.t) / DAY);
+    for (let d = 0; d < n; d++) {
+      const i = base + d, past = i < c.lived, isToday = i === c.lived;
+      if (past && !S.showLived) continue;
+      if (i > winEnd) continue;
+      days.push({ i, k, d, t: ys + d * DAY, past, isToday, x: (k % S.cols) * GX + Math.floor(d / 7), z: Math.floor(k / S.cols) * GZ + (d % 7) });
+    }
+  }
+  mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, days.length));
+  mesh.count = days.length;
+  const m = new THREE.Matrix4(), col = new THREE.Color(), wax = new THREE.Color('#efe3c8'), late = new THREE.Color('#c98b5a'), ash = new THREE.Color('#3b3a3f'), ember = new THREE.Color('#e5552e');
+  let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
+  todayInst = -1; byKey.clear(); leftDays = c.left; livedDays = c.lived;
+  days.forEach((o, j) => {
+    o.key = keyOf(o.t); byKey.set(o.key, j);
+    const h = heightOf(o);
+    m.makeScale(1, h, 1).setPosition(o.x, 0, o.z);
+    mesh.setMatrixAt(j, m);
+    if (o.isToday) { todayInst = j; todayM.copy(m); }
+    colorOf(o, col);
+    mesh.setColorAt(j, col);
+    minX = Math.min(minX, o.x); maxX = Math.max(maxX, o.x); minZ = Math.min(minZ, o.z); maxZ = Math.max(maxZ, o.z);
+  });
+  mesh.position.set(-(minX + maxX) / 2, 0, -(minZ + maxZ) / 2);
+  mesh.name = 'lifeDays';
+  scene.add(mesh);
+  placeWall(Math.max(maxX - minX, 10), Math.max(maxZ - minZ, 10));
+  frame(Math.max(maxX - minX, 10), Math.max(maxZ - minZ, 10));
+  stats(c);
+}
+
+// ---- life timer on an invisible back wall ----
+const wallCv = document.createElement('canvas'); wallCv.width = 2048; wallCv.height = 1024;
+const wallTex = new THREE.CanvasTexture(wallCv);
+wallTex.colorSpace = THREE.SRGBColorSpace; wallTex.anisotropy = 8;
+const wall = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: wallTex, transparent: true, depthWrite: false, toneMapped: false }));
+wall.name = 'lifeTimerWall';
+bgScene.add(wall);
+const WALL_K = 8; // how many times further than the framing position the wall really stands
+const W$ = { days: '—', weeks: '—', tick: '—' };
+let wallH = 0;
+const wallV = { W: 1, H: 1, pos: new THREE.Vector3() };
+// push the wall far out along the line from the default camera: same look from there, much less shift when moving
+function pushWall() {
+  const v = wallV.pos.clone().sub(camera.position).multiplyScalar(WALL_K);
+  wall.position.copy(camera.position).add(v);
+  wall.scale.set(wallV.W * WALL_K, wallV.H * WALL_K, 1);
+}
+// a fixed wall standing far behind the grid, scaled up so it stays readable at that distance
+function placeWall(w, d) {
+  const span = Math.max(w, d), far = span * 1.6;
+  const W = span * 2.4, H = W / 2;
+  wallV.W = W; wallV.H = H; wallV.pos.set(0, H * 0.5, -d / 2 - far); // framing position
+  wallH = H;
+  wall.visible = S.wall !== false;
+}
+function drawWall() {
+  if (!wall.visible) return;
+  const g = wallCv.getContext('2d'), Wc = wallCv.width, Hc = wallCv.height;
+  g.clearRect(0, 0, Wc, Hc);
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  const big = (txt, y) => {
+    g.font = '400 380px "Instrument Serif", Georgia, serif';
+    g.shadowColor = 'rgba(239,227,200,.35)'; g.shadowBlur = 40;
+    g.fillStyle = '#efe6d4'; g.fillText(txt, Wc / 2, y);
+    g.shadowBlur = 0;
+  };
+  const label = (parts, y) => { // parts: [[text, colour], ...] drawn centred as one line
+    g.font = '500 88px "Instrument Sans", system-ui, sans-serif';
+    const widths = parts.map(p => g.measureText(p[0]).width), total = widths.reduce((a, b) => a + b, 0);
+    let x = (Wc - total) / 2; g.textAlign = 'left';
+    parts.forEach((p, i) => { g.fillStyle = p[1]; g.fillText(p[0], x, y); x += widths[i]; });
+    g.textAlign = 'center';
+  };
+  big(W$.days, 330);
+  label([['days left · ', '#b3ada2'], [W$.tick, '#ef6a43']], 450);
+  big(W$.weeks, 830);
+  label([['weeks left', '#b3ada2']], 950);
+  wallTex.needsUpdate = true;
+}
+try { document.fonts.load('360px "Instrument Serif"').then(drawWall); document.fonts.ready.then(drawWall); } catch (e) {}
+
+let lastFrame = [10, 10];
+function frame(w, d) {
+  lastFrame = [w, d];
+  const showW = S.wall !== false && wall.visible;
+  // fit the grid, plus the far wall when it is shown
+  const zMin = showW ? wallV.pos.z : -d / 2, zMax = d / 2, yMax = showW ? wallH : 2;
+  const cz = (zMin + zMax) / 2, cy = yMax * 0.32;
+  const r = Math.hypot(Math.max(w, showW ? wallV.W : w) / 2, (zMax - zMin) / 2, yMax / 2);
+  const pitch = THREE.MathUtils.degToRad(showW ? 16 : 32);
+  const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * (showW ? 0.5 : 0.92);
+  controls.target.set(0, cy, showW ? cz + (zMax - zMin) * 0.22 : d * 0.1);
+  camera.position.set(0, controls.target.y + dist * Math.sin(pitch), controls.target.z + dist * Math.cos(pitch));
+  controls.update();
+  pushWall();
+}
+
+function stats(c) {
+  let wk = 0;
+  for (let i = c.lived; i < c.total; i++) { const g = new Date(c.b.t + i * DAY).getUTCDay(); if (g === 6) wk++; }
+  $('daysLeft').textContent = fmt(c.left);
+  $('weeksLeft').textContent = fmt(Math.floor(c.left / 7));
+  W$.days = fmt(c.left); W$.weeks = fmt(Math.floor(c.left / 7)); drawWall();
+  $('sLived').textContent = fmt(c.lived); $('sLeft').textContent = fmt(c.left);
+  $('sWknd').textContent = fmt(wk); $('sYears').textContent = (c.left / 365.2425).toFixed(1);
+  const pct = c.total ? c.lived / c.total * 100 : 0;
+  $('sBar').style.width = pct.toFixed(2) + '%';
+  $('sPct').textContent = `${pct.toFixed(1)}% of ${fmt(c.total)} days used · ${fmt(days.length)} cubes drawn`;
+  $('remain').value = c.left;
+}
+
+// live ticking countdown to the end date (local midnight)
+function tick() {
+  const b = utc(S.birth), end = new Date(b.y + S.life, b.m, b.d).getTime(), ms = Math.max(0, end - Date.now());
+  const d = Math.floor(ms / DAY), h = Math.floor(ms / 36e5) % 24, mi = Math.floor(ms / 6e4) % 60, s = Math.floor(ms / 1e3) % 60;
+  $('tick').textContent = W$.tick = `${fmt(d)}d ${String(h).padStart(2, '0')}h ${String(mi).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+  drawWall();
+}
+setInterval(tick, 1000);
+
+// ---- controls ----
+function syncUI() {
+  $('birth').value = S.birth; $('life').value = S.life; $('lifeOut').textContent = S.life + ' years';
+  $('win').value = S.win; $('winOut').textContent = S.win ? `${S.win} year${S.win > 1 ? 's' : ''}` : 'all remaining';
+  $('showLived').checked = S.showLived; $('cols').value = S.cols; $('colsOut').textContent = S.cols;
+}
+let t0; const rebuild = () => { syncUI(); save(); tick(); clearTimeout(t0); t0 = setTimeout(build, 60); };
+$('birth').addEventListener('change', e => { if (e.target.value) { S.birth = e.target.value; rebuild(); } });
+$('life').addEventListener('input', e => { S.life = +e.target.value; rebuild(); });
+$('win').addEventListener('input', e => { S.win = +e.target.value; rebuild(); });
+$('showLived').addEventListener('change', e => { S.showLived = e.target.checked; rebuild(); });
+$('cols').addEventListener('input', e => { S.cols = +e.target.value; rebuild(); });
+$('remain').addEventListener('change', e => {
+  const c = compute(), want = Math.max(0, +e.target.value || 0);
+  S.life = Math.min(120, Math.max(20, Math.round((c.lived + want) / 365.2425))); rebuild();
+});
+
+// ---- hover tooltip ----
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(), tip = $('tip');
+let hoverEv = null;
+renderer.domElement.addEventListener('pointermove', e => { hoverEv = e; });
+renderer.domElement.addEventListener('pointerleave', () => { hoverEv = null; tip.style.display = 'none'; });
+let baseCursor = 'move';
+function hover() {
+  if (!hoverEv || !mesh || editor.classList.contains('on')) return;
+  const e = hoverEv, r = renderer.domElement.getBoundingClientRect(); hoverEv = null;
+  ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const hit = ray.intersectObject(mesh)[0];
+  if (!hit) { tip.style.display = 'none'; renderer.domElement.style.cursor = baseCursor; return; }
+  const o = days[hit.instanceId], c = compute();
+  const rel = o.isToday ? '<b>Today</b>' : o.past ? `${fmt(c.lived - o.i)} days ago` : `in ${fmt(o.i - c.lived)} days`;
+  const canWrite = o.past || o.isToday;
+  const note = canWrite ? (D[o.key] ? '✎ Has a diary entry · click to open' : 'Click to write a diary entry') : 'Future day · not writable yet';
+  tip.innerHTML = `<b>${dstr(o.t)}</b><br>Day ${fmt(o.i + 1)} of life · age ${o.k}<br>${rel}<br><span style="color:${canWrite ? '#8fd0c4' : '#8d877d'}">${note}</span>`;
+  renderer.domElement.style.cursor = canWrite ? 'pointer' : baseCursor;
+  tip.style.left = (e.clientX - r.left) + 'px'; tip.style.top = (e.clientY - r.top) + 'px';
+  tip.style.display = 'block';
+}
+
+// ---- camera buttons ----
+const busy = () => typing() || modal.classList.contains('on') || $('editor').classList.contains('on');
+const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && a.type !== 'checkbox' && a.type !== 'range'; };
+$('resetCam').onclick = () => { anim = null; frame(...lastFrame); };
+
+// fly the camera in to today's block
+let anim = null;
+const ease = t => t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+function flyToToday() { flyTo(todayInst, 'Today is outside the life range shown.'); }
+function flyTo(j, missing, done) {
+  const o = days[j];
+  if (!mesh || j < 0 || !o) { $('exMsg').textContent = missing || 'That day is not shown in the current range.'; return; }
+  const tgt = new THREE.Vector3(o.x + mesh.position.x, 1.2, o.z + mesh.position.z);
+  const dir = camera.position.clone().sub(controls.target);
+  if (dir.lengthSq() < 1e-6) dir.set(0, 1, 1);
+  dir.normalize();
+  if (dir.y < 0.45) { dir.y = 0.45; dir.normalize(); } // keep a view from above so neighbours don't hide it
+  const pos = tgt.clone().add(dir.multiplyScalar(o.isToday ? 16 : 13));
+  if (reduce) { camera.position.copy(pos); controls.target.copy(tgt); controls.update(); done && done(); return; }
+  anim = { t0: performance.now(), dur: 1100, p0: camera.position.clone(), q0: controls.target.clone(), p1: pos, q1: tgt, done };
+}
+function stepAnim(time) {
+  if (!anim) return;
+  const k = Math.min(1, (time - anim.t0) / anim.dur), e = ease(k);
+  camera.position.lerpVectors(anim.p0, anim.p1, e);
+  controls.target.lerpVectors(anim.q0, anim.q1, e);
+  if (k >= 1) { const d = anim.done; anim = null; if (d) { controls.update(); d(); } }
+}
+$('todayBtn').onclick = flyToToday;
+controls.addEventListener('start', () => { anim = null; });
+
+// full screen: real Fullscreen API, falling back to filling the window
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+const stage = $('stage');
+const isFull = () => !!fsEl() || stage.classList.contains('max');
+function fsLabel() { $('fsBtn').textContent = isFull() ? '✕ Exit full screen' : '⛶ Full screen'; }
+function setMax(on) { stage.classList.toggle('max', on); document.body.classList.toggle('lock', on); fsLabel(); }
+async function toggleFull() {
+  if (fsEl()) { try { await (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} return; }
+  if (stage.classList.contains('max')) { setMax(false); return; }
+  try {
+    const req = stage.requestFullscreen || stage.webkitRequestFullscreen;
+    if (!req) throw 0;
+    await req.call(stage);
+  } catch (e) { setMax(true); }
+}
+$('fsBtn').onclick = toggleFull;
+document.addEventListener('fullscreenchange', fsLabel);
+document.addEventListener('webkitfullscreenchange', fsLabel);
+addEventListener('keydown', e => { if (e.key === 'Escape' && stage.classList.contains('max') && !busy()) setMax(false); });
+
+// left-drag mode switch: move (pan) or rotate; the right button does the other
+function setMode(m) {
+  S.mode = m === 'rotate' ? 'rotate' : 'move';
+  const mv = S.mode === 'move';
+  controls.mouseButtons.LEFT = mv ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+  controls.mouseButtons.RIGHT = mv ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+  controls.touches.ONE = mv ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+  controls.touches.TWO = mv ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN;
+  $('mMove').setAttribute('aria-pressed', mv); $('mRot').setAttribute('aria-pressed', !mv);
+  baseCursor = renderer.domElement.style.cursor = mv ? 'move' : 'grab';
+  save();
+}
+$('mMove').onclick = () => setMode('move');
+$('mRot').onclick = () => setMode('rotate');
+renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+setMode(S.mode || 'move');
+
+// ---- diary ----
+const editor = $('editor'), eText = $('eText'), eBox = $('eForm'), drawer = $('dSide');
+let editKey = null, editJ = -1;
+const esc = v => String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const dayNo = key => Math.round((Date.parse(key) - utc(S.birth).t) / DAY) + 1;
+const isOpen = () => editor.classList.contains('on');
+
+// drawer: always starts folded, slides over the 3D view
+// two side drawers (diary, settings): one open at a time, both start folded
+function openPanel(which) {
+  drawer.classList.toggle('open', which === 'diary');
+  $('gSide').classList.toggle('open', which === 'settings');
+  $('dTab').setAttribute('aria-expanded', which === 'diary');
+  $('gTab').setAttribute('aria-expanded', which === 'settings');
+  $('tabs').classList.toggle('hide', !!which);
+}
+const setDrawer = open => openPanel(open ? 'diary' : null);
+$('dTab').onclick = () => { if (!isOpen()) openPanel('diary'); };
+$('gTab').onclick = () => { if (!isOpen()) openPanel('settings'); };
+$('dClose').onclick = () => { if (!isOpen()) openPanel(null); };
+$('gClose').onclick = () => { if (!isOpen()) openPanel(null); };
+
+// search: a magnifier that expands into the search box
+function setSearch(on) {
+  $('sBox').classList.toggle('on', on);
+  $('sBtn').setAttribute('aria-expanded', on);
+  $('dSearch').tabIndex = on ? 0 : -1;
+  if (on) setTimeout(() => $('dSearch').focus({ preventScroll: true }), 60);
+  else if ($('dSearch').value) { $('dSearch').value = ''; renderList(); }
+}
+$('sBtn').onclick = () => setSearch(!$('sBox').classList.contains('on'));
+$('dSearch').addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); setSearch(false); $('sBtn').focus(); } });
+$('dSearch').addEventListener('blur', e => { if (!$('dSearch').value && e.relatedTarget !== $('sBtn')) setSearch(false); });
+
+// place the card beside the block, with a thin line pointing to it
+const wp = new THREE.Vector3();
+function placeCard() {
+  const W = fig.clientWidth, H = fig.clientHeight, bw = eBox.offsetWidth, bh = eBox.offsetHeight, pad = 12;
+  const o = days[editJ];
+  let ax = null, ay = null;
+  if (mesh && o) {
+    wp.set(o.x + mesh.position.x, heightOf(o), o.z + mesh.position.z).project(camera);
+    if (wp.z < 1 && Math.abs(wp.x) <= 1 && Math.abs(wp.y) <= 1) { ax = (wp.x + 1) / 2 * W; ay = (1 - wp.y) / 2 * H; }
+  }
+  let x, y;
+  if (ax === null) { x = (W - bw) / 2; y = (H - bh) / 2; }
+  else {
+    const gap = 46;
+    x = ax + gap + bw <= W - pad ? ax + gap : ax - gap - bw;          // right of the block, else left
+    if (x < pad) x = Math.min(Math.max(pad, ax - bw / 2), W - bw - pad); // no room either side: centre on it
+    y = ay - bh / 2;
+    if (x === Math.min(Math.max(pad, ax - bw / 2), W - bw - pad)) y = ay + 40 + bh <= H - pad ? ay + 40 : ay - 40 - bh; // below or above
+  }
+  x = Math.max(pad, Math.min(x, W - bw - pad)); y = Math.max(pad, Math.min(y, H - bh - pad));
+  eBox.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+  if (ax === null) { $('eLink').innerHTML = ''; return; }
+  const ex = Math.max(x, Math.min(ax, x + bw)), ey = Math.max(y, Math.min(ay, y + bh)); // nearest point on the card
+  $('eLink').innerHTML = `<line x1="${ax}" y1="${ay}" x2="${ex}" y2="${ey}" stroke="#6fb3a8" stroke-width="1.5" stroke-dasharray="4 3"/><circle cx="${ax}" cy="${ay}" r="5" fill="none" stroke="#fff" stroke-width="2"/><circle cx="${ax}" cy="${ay}" r="2" fill="#fff"/>`;
+}
+
+function lock(on) {
+  fig.classList.toggle('locked', on);
+  controls.enabled = !on;
+  anim = null; downAt = null;
+  if (on) { tip.style.display = 'none'; renderer.domElement.style.cursor = 'default'; }
+  else renderer.domElement.style.cursor = baseCursor;
+}
+
+function openEditor(key) {
+  const c = compute(), n = dayNo(key);
+  if (n < 1 || n - 1 > c.lived) return; // only lived days and today
+  editKey = key; editJ = byKey.has(key) ? byKey.get(key) : -1;
+  $('eDate').textContent = dstr(Date.parse(key));
+  const e = D[key];
+  $('eMeta').textContent = (n - 1 === c.lived ? 'Today' : `${fmt(c.lived - n + 1)} days ago`) + (e ? ` · saved ${new Date(e.saved).toLocaleString(loc())}` : '');
+  eText.value = e ? e.text : '';
+  $('eDel').style.display = e ? '' : 'none';
+  if (editJ >= 0 && mesh) { mesh.setColorAt(editJ, new THREE.Color('#ffffff')); mesh.instanceColor.needsUpdate = true; }
+  lock(true);
+  editor.classList.add('on');
+  placeCard();
+  setTimeout(() => eText.focus({ preventScroll: true }), 0);
+}
+function closeEditor() {
+  const k = editKey;
+  editor.classList.remove('on'); editKey = null; editJ = -1;
+  $('eDel').dataset.sure = ''; $('eDel').textContent = 'Delete';
+  if (k) recolor(k);
+  lock(false);
+}
+function saveEntry() {
+  if (!editKey) return;
+  const txt = eText.value.trim();
+  if (txt) D[editKey] = { text: txt, saved: Date.now() }; else delete D[editKey];
+  const ok = saveD(); renderList();
+  $('dWarn').hidden = ok;
+  if (!ok) $('dTabN').textContent += ' !';
+  closeEditor();
+}
+$('eForm').addEventListener('submit', e => { e.preventDefault(); saveEntry(); });
+$('eCancel').onclick = closeEditor;
+$('eDel').onclick = () => {
+  if ($('eDel').dataset.sure !== '1') { $('eDel').dataset.sure = '1'; $('eDel').textContent = 'Click again to delete'; return; }
+  delete D[editKey]; $('dWarn').hidden = saveD(); renderList(); closeEditor();
+};
+// clicks outside the card do nothing while it is open
+editor.addEventListener('pointerdown', e => { if (!eBox.contains(e.target)) { e.preventDefault(); e.stopPropagation(); } });
+editor.addEventListener('wheel', e => { if (!eBox.contains(e.target)) e.preventDefault(); }, { passive: false });
+eText.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEntry(); } });
+editor.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeEditor(); } });
+new ResizeObserver(() => { if (isOpen()) placeCard(); }).observe(fig);
+
+function renderList() {
+  const q = $('dSearch').value.trim().toLowerCase();
+  const keys = Object.keys(D).sort().reverse();
+  const shown = keys.filter(k => !q || D[k].text.toLowerCase().includes(q) || k.includes(q));
+  $('dCount').textContent = `${keys.length} entr${keys.length === 1 ? 'y' : 'ies'}`;
+  $('dTabN').textContent = keys.length;
+  $('dList').innerHTML = shown.length ? shown.map(k => `<li><button data-k="${esc(k)}"><b>${esc(dstr(Date.parse(k)))}</b><p>${esc(D[k].text)}</p></button></li>`).join('')
+    : `<li class="empty">${keys.length ? 'No entries match your search.' : 'No entries yet. Click today’s glowing block, or any lived day, to write your first one.'}</li>`;
+}
+$('dList').addEventListener('click', e => {
+  const b = e.target.closest('button[data-k]'); if (!b || isOpen()) return;
+  const k = b.dataset.k, j = byKey.has(k) ? byKey.get(k) : -1;
+  setDrawer(false);
+  if (j < 0) { openEditor(k); return; } // day hidden by the range settings: card opens centred
+  flyTo(j, '', () => openEditor(k));
+});
+$('dSearch').addEventListener('input', renderList);
+$('dLang').value = LOCALES.hasOwnProperty(S.lang) ? S.lang : 'auto';
+$('dLang').addEventListener('change', e => { S.lang = e.target.value; save(); renderList(); });
+$('wallOn').checked = S.wall !== false;
+$('wallOn').addEventListener('change', e => { S.wall = e.target.checked; save(); wall.visible = S.wall; drawWall(); frame(...lastFrame); });
+
+// click a block: only today and lived days open the card
+let downAt = null;
+renderer.domElement.addEventListener('pointerdown', e => { downAt = e.button === 0 && !isOpen() ? [e.clientX, e.clientY] : null; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!downAt || !mesh || isOpen()) return;
+  const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]); downAt = null;
+  if (moved > 5) return; // a drag, not a click
+  const r = renderer.domElement.getBoundingClientRect();
+  ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const hit = ray.intersectObject(mesh)[0]; if (!hit) return;
+  const o = days[hit.instanceId];
+  if (o.past || o.isToday) openEditor(o.key);
+});
+renderList();
+
+// ---- render loop ----
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const tmp = new THREE.Matrix4(), sc = new THREE.Matrix4();
+function loop(time) {
+  requestAnimationFrame(loop);
+  stepAnim(time); controls.update(); hover();
+  if (mesh && todayInst >= 0 && !reduce) {
+    const p = 1 + 0.25 * Math.sin(time / 400);
+    tmp.copy(todayM).multiply(sc.makeScale(1, p, 1)); mesh.setMatrixAt(todayInst, tmp); mesh.instanceMatrix.needsUpdate = true;
+  }
+  renderAll();
+}
+const ro = new ResizeObserver(() => { const w = fig.clientWidth, h = fig.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); });
+ro.observe(fig);
+
+// ---- export ----
+const modal = $('modal'); let copyText = '';
+function download(name, blob) {
+  try { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); } catch (e) {}
+}
+function show(title, note, body, text) {
+  $('mTitle').textContent = title; $('mNote').textContent = note; $('mBody').replaceChildren(body);
+  copyText = text; $('mCopy').style.display = text ? '' : 'none'; modal.classList.add('on');
+}
+$('mClose').onclick = () => modal.classList.remove('on');
+modal.addEventListener('click', e => { if (e.target === modal) modal.classList.remove('on'); });
+addEventListener('keydown', e => { if (e.key === 'Escape') modal.classList.remove('on'); });
+$('mCopy').onclick = async () => { try { await navigator.clipboard.writeText(copyText); $('mCopy').textContent = 'Copied'; } catch (e) { $('mCopy').textContent = 'Select the text and copy'; } setTimeout(() => $('mCopy').textContent = 'Copy', 1800); };
+const stamp = () => S.birth + '_' + S.life + 'y';
+
+$('exPng').onclick = () => {
+  renderAll();
+  const url = renderer.domElement.toDataURL('image/png');
+  renderer.domElement.toBlob(b => b && download(`life-calendar_${stamp()}.png`, b));
+  const img = new Image(); img.src = url; img.alt = 'Exported life calendar view';
+  show('Image export', 'If the download did not start, right-click or long-press the image to save it.', img, '');
+};
+$('exScene').onclick = () => {
+  const json = JSON.stringify(scene.toJSON());
+  download(`life-calendar-scene_${stamp()}.json`, new Blob([json], { type: 'application/json' }));
+  const ta = document.createElement('textarea'); ta.readOnly = true;
+  ta.value = json.length > 2e6 ? json.slice(0, 2e6) + '\n… (truncated in preview; use Copy for the full scene)' : json;
+  show('three.js scene JSON', `${(json.length / 1e6).toFixed(1)} MB · load it with new THREE.ObjectLoader().parse(json). If the download did not start, use Copy.`, ta, json);
+};
+$('exData').onclick = () => {
+  const c = compute();
+  const data = { settings: S, diary: D, birth: S.birth, endDate: new Date(c.end).toISOString().slice(0, 10), totalDays: c.total, daysLived: c.lived, daysLeft: c.left,
+    days: days.map(o => ({ day: o.i + 1, date: new Date(o.t).toISOString().slice(0, 10), age: o.k, status: o.isToday ? 'today' : o.past ? 'lived' : 'remaining' })) };
+  const json = JSON.stringify(data);
+  download(`life-calendar-data_${stamp()}.json`, new Blob([json], { type: 'application/json' }));
+  const ta = document.createElement('textarea'); ta.readOnly = true; ta.value = JSON.stringify({ ...data, days: data.days.slice(0, 50).concat(data.days.length > 50 ? ['…'] : []) }, null, 2);
+  show('Calendar data JSON', `${fmt(data.days.length)} days. Preview shows the first 50; Copy gives everything. If the download did not start, use Copy.`, ta, json);
+};
+
+syncUI(); tick(); build(); requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
